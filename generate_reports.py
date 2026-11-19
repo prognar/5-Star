@@ -2325,6 +2325,10 @@ def compute_single_zone(zone_df, workshops=None, zone_key=None, member_oas=None)
         fran = latest.get("CURR_FRAN_OWNER_NM", "")
         if pd.isna(fran):
             fran = ""
+        lat = latest.get("LATITUDE")
+        lon = latest.get("LONGITUDE")
+        lat = round(float(lat), 3) if pd.notna(lat) else None
+        lon = round(float(lon), 3) if pd.notna(lon) else None
         dma = latest.get("NIELSENDMADESC", "")
         if pd.isna(dma):
             dma = ""
@@ -2474,6 +2478,8 @@ def compute_single_zone(zone_df, workshops=None, zone_key=None, member_oas=None)
             "oa": str(store_oa),
             "r": str(director),
             "g": str(region),
+            "lat": lat,
+            "lon": lon,
             "q1": q1_avg,
             "q2": q2_avg,
             "y": ytd_avg,
@@ -5739,6 +5745,19 @@ def main(no_cache=False, run_date=None):
 
     # Store alignment table (optional; powers the Alignment tab)
     alignment_data = load_alignment_data()
+
+    # Attach mailing address to every zone-scorecards store (Portfolio map
+    # tooltip) -- same normalized-sid join as the Default Watch address
+    # attach below, just applied to every store instead of a handful of rows.
+    _addr_by_sid_zones = {str(r["s"]).lstrip("0") or "0": r for r in alignment_data}
+    for _zones_view in (zones_24_display, zones_15_display):
+        for _z in _zones_view.values():
+            for _s in _z.get("stores", []):
+                _ar = _addr_by_sid_zones.get(str(_s["s"]).lstrip("0") or "0")
+                if _ar:
+                    _s["addr"] = _ar.get("addr", "")
+                    _s["city"] = _ar.get("city", "")
+                    _s["state"] = _ar.get("state", "")
 
     # Attach address to the national Default Watch list (leadership_summary.html)
     # -- joined here in Python, by normalized store id, rather than shipping the

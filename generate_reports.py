@@ -457,17 +457,17 @@ LEVER_PRIORITY = ["Rack (staging)", "Hutbot adoption", "Make-line speed",
                   "Late delivery", "Outages", "Negative survey", "Accuracy"]
 
 
-# ─── 5-Star scoring mechanics (official bands, confirmed 2026-10) ──────────
+# ─── 5-Star scoring mechanics (official bands, confirmed 2026-12) ──────────
 # Overall 5-Star = 0.35*Win + 0.30*Speed + 0.20*HB + 0.075*Brand + 0.075*FSCC.
 # Win / Speed / Hutbot are graded from a monthly % through discrete bands:
-#   Win:   <49 / 49-60 / 60-66 / 66-71 / >=71
-#   Speed: <40 / 40-60 / 60-70 / 70-80 / >=80   (share out-the-door <=18min)
+#   Win:   <42 / 42-49 / 49-55 / 55-62 / >=62
+#   Speed: <35 / 35-44 / 44-53 / 53-70 / >=70   (share out-the-door <=18min)
 #   HB:    <80 / 80-85 / 85-90 / 90-95 / >=95
 # Brand/Core + FSCC are 3rd-party audits (7.5% each) and are not %-banded.
 # Mirrored in fz_dashboard.html as PCT_BAND_THRESHOLDS -- keep both in sync.
 STAR_THRESHOLDS = {
-    "WIN":   {"col": "WIN_SCORE_ACTUAL",  "t": [49, 60, 66, 71], "w": 0.35, "label": "Win Score"},
-    "SPEED": {"col": "SPEED_ACTUAL",      "t": [40, 60, 70, 80], "w": 0.30, "label": "Speed"},
+    "WIN":   {"col": "WIN_SCORE_ACTUAL",  "t": [42, 49, 55, 62], "w": 0.35, "label": "Win Score"},
+    "SPEED": {"col": "SPEED_ACTUAL",      "t": [35, 44, 53, 70], "w": 0.30, "label": "Speed"},
     "HB":    {"col": "HB_ONTIME_ACTUAL",  "t": [80, 85, 90, 95], "w": 0.20, "label": "Hutbot"},
 }
 
@@ -1777,6 +1777,12 @@ def compute_leadership(df):
             "fscc": round(float(sub["FSCC_STAR"].mean()), 3) if sub["FSCC_STAR"].notna().any() else 0,
             "brand": round(float(sub["BRAND_STAR"].mean()), 3) if sub["BRAND_STAR"].notna().any() else 0,
             "hb": round(float(sub["HB_ONTIME_STAR"].mean()), 3) if sub["HB_ONTIME_STAR"].notna().any() else 0,
+            # Actual (0-100) metric values -- used on the National Trend chart in place of the
+            # star-mapped score for Win Score / Speed / Hutbot On-Time, so the line shows the
+            # real underlying % rather than the 1-5 star bucket it rounds to.
+            "win_actual": round(float(sub["WIN_SCORE_ACTUAL"].mean()), 1) if "WIN_SCORE_ACTUAL" in sub.columns and sub["WIN_SCORE_ACTUAL"].notna().any() else None,
+            "speed_actual": round(float(sub["SPEED_ACTUAL"].mean()), 1) if "SPEED_ACTUAL" in sub.columns and sub["SPEED_ACTUAL"].notna().any() else None,
+            "hb_actual": round(float(sub["HB_ONTIME_ACTUAL"].mean()), 1) if "HB_ONTIME_ACTUAL" in sub.columns and sub["HB_ONTIME_ACTUAL"].notna().any() else None,
             "taste": _monthly_pct(sub, "TASTE_SCORE")[0],
             "taste_n": _monthly_pct(sub, "TASTE_SCORE")[1],
             "accuracy": _monthly_pct(sub, "ACCURACY_SCORE")[0],
@@ -2066,6 +2072,10 @@ def compute_single_zone(zone_df, workshops=None, zone_key=None, member_oas=None)
             "fscc": round(float(sub["FSCC_STAR"].mean()), 3) if sub["FSCC_STAR"].notna().any() else 0,
             "brand": round(float(sub["BRAND_STAR"].mean()), 3) if sub["BRAND_STAR"].notna().any() else 0,
             "hb": round(float(sub["HB_ONTIME_STAR"].mean()), 3) if sub["HB_ONTIME_STAR"].notna().any() else 0,
+            # Actual (0-100) metric values -- see matching comment in compute_leadership().
+            "win_actual": round(float(sub["WIN_SCORE_ACTUAL"].mean()), 1) if "WIN_SCORE_ACTUAL" in sub.columns and sub["WIN_SCORE_ACTUAL"].notna().any() else None,
+            "speed_actual": round(float(sub["SPEED_ACTUAL"].mean()), 1) if "SPEED_ACTUAL" in sub.columns and sub["SPEED_ACTUAL"].notna().any() else None,
+            "hb_actual": round(float(sub["HB_ONTIME_ACTUAL"].mean()), 1) if "HB_ONTIME_ACTUAL" in sub.columns and sub["HB_ONTIME_ACTUAL"].notna().any() else None,
         })
 
     # Tier flows
@@ -4307,11 +4317,22 @@ def _get_snowflake_pat():
     token = None
     if SNOWFLAKE_PAT_FILE.exists():
         try:
+            # Decrypt via raw DPAPI (System.Security.Cryptography.ProtectedData) instead of
+            # ConvertTo-SecureString -- on this machine, a powershell.exe spawned as a Python
+            # subprocess hits a PSModulePath conflict between the Windows PowerShell 5.1 and
+            # PowerShell 7 copies of Microsoft.PowerShell.Security ("the member ... is already
+            # present" / CouldNotAutoloadMatchingModule) that silently breaks ConvertTo-SecureString
+            # in a *child* process even though it works fine interactively. ProtectedData lives in
+            # the base .NET assembly and needs no module autoload, so it sidesteps the conflict.
+            # The export format Get-Content reads here (produced by ConvertFrom-SecureString with
+            # no -Key) is exactly hex(DPAPI-protect(UTF-16LE bytes, no entropy, CurrentUser scope)).
             ps_cmd = (
-                "$secure = Get-Content -LiteralPath '" + str(SNOWFLAKE_PAT_FILE) + "' | ConvertTo-SecureString; "
-                "$bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure); "
-                "try { [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } "
-                "finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }"
+                "Add-Type -AssemblyName System.Security; "
+                "$hex = Get-Content -LiteralPath '" + str(SNOWFLAKE_PAT_FILE) + "'; "
+                "$bytes = New-Object byte[] ($hex.Length/2); "
+                "for($i=0;$i -lt $bytes.Length;$i++){ $bytes[$i] = [Convert]::ToByte($hex.Substring($i*2,2),16) }; "
+                "$plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser); "
+                "[System.Text.Encoding]::Unicode.GetString($plainBytes)"
             )
             result = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],

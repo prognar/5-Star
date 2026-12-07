@@ -251,8 +251,8 @@ Star-rating thresholds (`STAR_THRESHOLDS` in `generate_reports.py`, mirrored as
 
 | Metric | 1★ | 2★ | 3★ | 4★ | 5★ |
 |---|---|---|---|---|---|
-| Win Score | <49% | 49–60% | 60–66% | 66–71% | ≥71% |
-| Speed | <40% | 40–60% | 60–70% | 70–80% | ≥80% |
+| Win Score | <42% | 42–49% | 49–55% | 55–62% | ≥62% |
+| Speed | <35% | 35–44% | 44–53% | 53–70% | ≥70% |
 | Hutbot On Time | <80% | 80–85% | 85–90% | 90–95% | ≥95% |
 
 Overall 5-Star blend weights: Win 0.35 · Speed 0.30 · Hutbot 0.20 · Brand 0.075 · FSCC 0.075

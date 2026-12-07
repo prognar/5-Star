@@ -914,6 +914,16 @@ renderGrowthQuintCallout();
   const bands = [1,2,3,4,5].map(q=>({q, label:'Q'+q+(q===1?' top':q===5?' bottom':''), color:cols[q-1]}));
   const zeroLine = {
     id:'zeroLine',
+    beforeDatasetsDraw(chart){
+      const y = chart.scales.y, a = chart.chartArea, ctx = chart.ctx;
+      const yp = Math.min(Math.max(y.getPixelForValue(0), a.top), a.bottom);
+      ctx.save();
+      ctx.fillStyle = 'rgba(39,107,77,0.07)';
+      ctx.fillRect(a.left, a.top, a.right - a.left, yp - a.top);
+      ctx.fillStyle = 'rgba(163,18,42,0.06)';
+      ctx.fillRect(a.left, yp, a.right - a.left, a.bottom - yp);
+      ctx.restore();
+    },
     afterDraw(chart){
       const y = chart.scales.y;
       if(y.min<=0 && y.max>=0){
@@ -942,7 +952,9 @@ renderGrowthQuintCallout();
         borderWidth: (b.q===1||b.q===5) ? 2.5 : 1.5,
         pointRadius: 2, tension: 0.25
       }))},
-      options:{ responsive:true, plugins:{legend:{position:'bottom', labels:{boxWidth:10, font:{family:"'IBM Plex Mono'", size:10}}}},
+      plugins:[zeroLine],
+      options:{ responsive:true, plugins:{legend:{position:'bottom', labels:{boxWidth:10, font:{family:"'IBM Plex Mono'", size:10}}},
+          tooltip:{callbacks:{label:c=>c.parsed.y==null?c.dataset.label+': —':c.dataset.label+': '+(c.parsed.y>=0?'+':'')+(c.parsed.y*100).toFixed(1)+'%'}}},
         scales:{ y:{ ticks:{font:{family:"'IBM Plex Mono'",size:10}, callback:v=>(v*100).toFixed(0)+'%'}, grid:{color:'#e4dfd6'}},
           x:{ ticks:{font:{family:"'IBM Plex Mono'",size:10}, autoSkip:false, maxRotation:0}, grid:{display:false}} } }
     });

@@ -1210,12 +1210,41 @@ function pfMapPopup(s){
     + '</div>';
 }
 
+function pfMapMatches(s){
+  if(_pfState.dma && (s.d||'Unknown') !== _pfState.dma) return false;
+  if(_pfState.fran && (s.f||'Unknown') !== _pfState.fran) return false;
+  if(_pfState.area && (s.a||'Unknown') !== _pfState.area) return false;
+  return true;
+}
+
+function pfMapFitVisible(){
+  if(!_pfMap) return;
+  const ll = _pfMapMarkers.filter(m => m.visible).map(m => m.layer.getLatLng());
+  if(ll.length) _pfMap.fitBounds(L.latLngBounds(ll), {padding:[20,20], maxZoom:11});
+  else if(_pfMapFullBounds) _pfMap.fitBounds(_pfMapFullBounds, {padding:[20,20], maxZoom:11});
+}
+
+let _pfMapFilterKey = null;
+function pfMapApplyFilter(force){
+  if(!_pfMap) return;
+  const key = [_pfState.dma, _pfState.fran, _pfState.area].join('\u0001');
+  if(!force && key === _pfMapFilterKey) return;
+  _pfMapFilterKey = key;
+  _pfMapSelectedStore = null;
+  _pfMapMarkers.forEach(m => {
+    m.visible = pfMapMatches(m.store);
+    if(m.visible && !_pfMap.hasLayer(m.layer)) m.layer.addTo(_pfMap);
+    else if(!m.visible && _pfMap.hasLayer(m.layer)) _pfMap.removeLayer(m.layer);
+  });
+  // Leaflet can't restyle a circleMarker until the map has a view, so fit first.
+  pfMapFitVisible();
+  _pfMapMarkers.forEach(m => { if(m.visible) m.layer.setStyle({radius:4, weight:0, fillOpacity:0.75}); });
+}
+
 function pfMapReset(){
   _pfMapSelectedStore = null;
   _pfMapMarkers.forEach(m => m.layer.setStyle({radius:4, weight:0, fillOpacity:0.75}));
-  if(_pfMap && _pfMapFullBounds){
-    _pfMap.fitBounds(_pfMapFullBounds, {padding:[20,20], maxZoom:11});
-  }
+  pfMapFitVisible();
 }
 
 function pfMapSelect(storeId){
@@ -1225,6 +1254,7 @@ function pfMapSelect(storeId){
   const selArea = areaOf[storeId];
   const areaLatLngs = [];
   _pfMapMarkers.forEach(m => {
+    if(!m.visible) return;
     if(m.store.s === storeId){
       m.layer.setStyle({radius:7, weight:2, color:'#1c1a1f', fillOpacity:0.95});
       m.layer.bringToFront();
@@ -1266,12 +1296,12 @@ function renderPortfolioMap(){
       .bindPopup(pfMapPopup(s))
       .addTo(_pfMap);
     layer.on('click', (e) => { L.DomEvent.stopPropagation(e); pfMapSelect(s.s); });
-    _pfMapMarkers.push({layer, store:s});
+    _pfMapMarkers.push({layer, store:s, visible:true});
   });
 
   if(pts.length){
     _pfMapFullBounds = L.latLngBounds(pts.map(s => [s.lat, s.lon]));
-    _pfMap.fitBounds(_pfMapFullBounds, {padding:[20,20], maxZoom:11});
+    pfMapApplyFilter(true);
   } else {
     _pfMapFullBounds = null;
     _pfMap.setView([39.5,-98.35], 4);
@@ -1284,6 +1314,7 @@ function renderPortfolio(){
     _pfOA = curOA;
     _pfState = {view:_pfState.view, group:_pfState.group, level:'oa', dma:null, area:null, fran:null, store:null};
   }
+  pfMapApplyFilter();
   const d = _curStoreData || ZONES[curOA];
   if(!d || !d.stores){
     document.getElementById('pfBody').innerHTML = '<p style="color:var(--muted)">No store data available.</p>';

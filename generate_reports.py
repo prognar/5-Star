@@ -59,7 +59,7 @@ if _ENV_FILE.exists():
 
 TIER_THRESHOLD = 2.5  # T1 < 2.5, T2 >= 2.5 & < 4.0, T3 >= 4.0
 DEFAULT_THRESHOLD = 2.0  # < 2.0 is a "Failure to Satisfy" per brand standards
-MAX_INCLUDE_MONTH = 10  # 5-Star + taste data is valid through Oct 2026; ignore Nov+ placeholders
+MAX_INCLUDE_MONTH = 11  # 5-Star + taste data is valid through Nov 2026; ignore Dec+ placeholders
 PERIODS = []  # set dynamically from data
 MONTH_LABELS = []  # set dynamically from data
 PERIOD_MONTHS = []  # month numbers [1..N] detected from data
@@ -150,6 +150,20 @@ ZONE24_NAME_FIXES = {"Austin": "San Antonio/W Texas", "DC/Baltimore": "Appalachi
 # her old stores; the 24-zone file never did (ZONE24_NAME_TO_OA already maps
 # her old zone straight to "OPEN"). Display-only -- never affects grouping.
 OA_DISPLAY_ALIAS = {"Cellesha Steel": "OPEN"}
+
+# Equity restaurants (2026-12): previously excluded suite-wide (FIVESTAR_SQL /
+# ALIGNMENT_SQL both filtered this owner out). Now supported: full 5-Star
+# scoring, Leadership/Zone Scorecard/FZ Dashboard/Rising Star representation,
+# and a real 24-zone assignment (geography-derived -- see
+# zone_assignments_24_option2.csv). Deliberately excluded from the legacy
+# 15-zone file/view (not part of this year's 15-zone goal tracking). They
+# have no real OA/legacy-zone in OPX_ALIGNMENT (confirmed meaningless for
+# this store set, per the standalone equity_report/ script) and no FOP/
+# Director in the source data, so both get force-set here to their one real
+# FOP, who is also Director-level for this portfolio.
+EQUITY_OWNER_RAW = "PIZZA HUT OF AMERICA, LLC. (PHI01-060010)"
+EQUITY_FRANCHISEE = "Pizza Hut Equity"
+EQUITY_FOP_DIRECTOR = "Katelin David"
 
 
 def _normalize_sid(x):
@@ -757,6 +771,33 @@ def load_data():
     if _fran_mask.any():
         df.loc[_fran_mask, "CURR_FRAN_OWNER_NM"] = "DON RIZZIE"
         df.loc[_fran_mask, "FOP"] = "Kelly Sharpe"
+
+    # ---- Equity restaurants (2026-12): same normalization pattern as above --
+    # ---- display name "Pizza Hut Equity" instead of the legal LLC name, and
+    # ---- OPX_FOP/OPX_DIRECTOR force-set since OPX_ALIGNMENT has no real
+    # ---- assignment for this store set (see EQUITY_* constants above).
+    _eq_mask = df["CURR_FRAN_OWNER_NM"].astype(str).str.strip().str.upper() == EQUITY_OWNER_RAW.upper()
+    if _eq_mask.any():
+        df.loc[_eq_mask, "CURR_FRAN_OWNER_NM"] = EQUITY_FRANCHISEE
+        df.loc[_eq_mask, "FOP"] = EQUITY_FOP_DIRECTOR
+        df.loc[_eq_mask, "DIRECTOR"] = EQUITY_FOP_DIRECTOR
+
+        # Backfill real area/region coach info (see load_equity_area_region_map
+        # docstring) -- FIVESTAR_SQL's FAREADESC/FREGIONDESC are 'N/A' for this
+        # franchisee; AREADESC/REGIONDESC (not in this view) have the real values.
+        _eq_area_region = load_equity_area_region_map()
+        if _eq_area_region:
+            _eq_sid_key = df.loc[_eq_mask, "CHAINED_STORE_ID"]
+            _area_map = {k: v[0] for k, v in _eq_area_region.items() if v[0]}
+            _region_map = {k: v[1] for k, v in _eq_area_region.items() if v[1]}
+            _area_hit = _eq_sid_key.map(_area_map)
+            _region_hit = _eq_sid_key.map(_region_map)
+            for _col in ("FAREADESC", "AREA"):
+                if _col in df.columns:
+                    df.loc[_area_hit.index[_area_hit.notna()], _col] = _area_hit.dropna()
+            for _col in ("FREGIONDESC", "REGION"):
+                if _col in df.columns:
+                    df.loc[_region_hit.index[_region_hit.notna()], _col] = _region_hit.dropna()
 
     return df
 
@@ -3025,6 +3066,17 @@ def load_alignment_data():
         df.loc[_fran_mask, "FRANCHISEE"] = "DON RIZZIE"
         df.loc[_fran_mask, "FOP_NAME"] = "Kelly Sharpe"
 
+    # Equity restaurants (2026-12) -- same normalization as load_data()'s main
+    # 5-Star pipeline (see EQUITY_* constants); OPX_ALIGNMENT's OA/Zone for
+    # this store set stays "Unassigned" (handled below, excluded from the
+    # legacy zone auto-assign/MANUAL_ZONE_OVERRIDES flow -- they use the real
+    # 24-zone file instead, not the OPX zone system).
+    _eq_mask = df["FRANCHISEE"].astype(str).str.strip().str.upper() == EQUITY_OWNER_RAW.upper()
+    if _eq_mask.any():
+        df.loc[_eq_mask, "FRANCHISEE"] = EQUITY_FRANCHISEE
+        df.loc[_eq_mask, "FOP_NAME"] = EQUITY_FOP_DIRECTOR
+        df.loc[_eq_mask, "DIRECTOR_NAME"] = EQUITY_FOP_DIRECTOR
+
     def _sid(v):
         s = str(int(v)) if isinstance(v, float) else str(v).strip()
         return s.zfill(6) if s.isdigit() and len(s) < 6 else s
@@ -3071,7 +3123,12 @@ def load_alignment_data():
     # MANUAL_ZONE_OVERRIDES_insert.sql is reviewed and run there. Only what
     # neither signal can resolve (no area signal, no lat/long) is left in
     # Unmapped_Zone_Stores.csv for manual assignment.
-    unmapped = [r for r in rows if r["oa"] == "Unassigned" or r["zone"] == "Unassigned"]
+    # Equity stores are never part of the OPX zone system (no real OA/legacy
+    # zone -- see EQUITY_* normalization above), so they're left out of this
+    # auto-assign/Unmapped_Zone_Stores.csv flow entirely rather than being
+    # treated as a legacy-zone gap to resolve or escalate -- they're meant to
+    # show "Unassigned" here and get their real zone from the 24-zone file.
+    unmapped = [r for r in rows if (r["oa"] == "Unassigned" or r["zone"] == "Unassigned") and r["f"] != EQUITY_FRANCHISEE]
     assigned = [r for r in rows if r["oa"] != "Unassigned" and r["zone"] != "Unassigned"]
     auto_assigned, still_unmapped = _auto_assign_zones(assigned, unmapped)
 
@@ -4299,8 +4356,15 @@ SELECT
     ,RGM_FLG
 FROM AXC1195.FXT_DASHBOARD_BASE_MONTHLY
 WHERE YEARNO = %(report_year)s
-AND CURR_FRAN_OWNER_NM <> 'PIZZA HUT OF AMERICA, LLC. (PHI01-060010)'
 """
+# Equity restaurants (2026-12): no longer excluded here -- they're now a
+# supported part of the suite (normalized to franchisee "Pizza Hut Equity",
+# FOP/Director force-set to Katelin David in load_data()). See EQUITY_*
+# constants near OA_DISPLAY_ALIAS for the full writeup. This intentionally
+# re-includes two unrelated single-store corporate entities ("PIZZA HUT
+# LTD.", "PIZZA HUT, INC.") that a broader LIKE 'PIZZA HUT%' filter would
+# have also caught -- confirmed 2026-12 they were never excluded here to
+# begin with (only this exact Equity LLC name was), so this is no new scope.
 
 
 _SNOWFLAKE_PAT_CACHE = {}  # memoized per run -- decrypt once, not once per query
@@ -4541,8 +4605,14 @@ SELECT
     ,OA.FOP_NAME
     ,OA.DIRECTOR_NAME
     ,A.NIELSENDMADESC AS DMA
-    ,A.FREGIONDESC AS REGION
-    ,A.FAREADESC AS AREA
+    -- Equity stores (2026-12) carry their real region/area coach info under
+    -- REGIONDESC/AREADESC, not FREGIONDESC/FAREADESC (those are 'N/A' for
+    -- this franchisee, confirmed 2026-12) -- scoped to this one owner so
+    -- every other franchisee's REGION/AREA is untouched.
+    ,CASE WHEN A.CURR_FRAN_OWNER_NM = 'PIZZA HUT OF AMERICA, LLC. (PHI01-060010)'
+          THEN NULLIF(A.REGIONDESC, 'N/A') ELSE A.FREGIONDESC END AS REGION
+    ,CASE WHEN A.CURR_FRAN_OWNER_NM = 'PIZZA HUT OF AMERICA, LLC. (PHI01-060010)'
+          THEN NULLIF(A.AREADESC, 'N/A') ELSE A.FAREADESC END AS AREA
     ,A.RESTMAILADDR1
     ,A.RESTMAILCITYNM AS CITY
     ,A.RESTMAILSTATEID AS STATE
@@ -4565,10 +4635,14 @@ LEFT JOIN DATASCIENCE.AXC1195.OPX_ALIGNMENT OA
     ON A.CHAINED_STORE_ID = OA.CHAINED_STORE_ID
 
 WHERE A.OWNERID <> 'L'
-  AND A.CURR_FRAN_OWNER_NM NOT LIKE 'PIZZA HUT%'
   AND A.STATUSDESC = 'Open'
   AND A.NEXT_STORE_ID = 'N/A'
 """
+# Equity restaurants (2026-12): no longer excluded here -- see the identical
+# note above FIVESTAR_SQL. This also re-includes "PIZZA HUT LTD." / "PIZZA
+# HUT, INC." (1 store each, confirmed 2026-12), which the old broad
+# `NOT LIKE 'PIZZA HUT%'` filter caught but FIVESTAR_SQL's narrower exact-name
+# filter never did -- now symmetric with FIVESTAR_SQL's existing scope.
 
 
 def load_alignment_from_snowflake():
@@ -4609,6 +4683,38 @@ def load_current_franchisee_map():
     if df is None:
         return {}
     return dict(zip(df["CHAINED_STORE_ID"], df["CURR_FRAN_OWNER_NM"]))
+
+
+# Equity restaurants (2026-12): FIVESTAR_SQL's source view
+# (AXC1195.FXT_DASHBOARD_BASE_MONTHLY) only carries FAREADESC/FREGIONDESC,
+# which are 'N/A' for this franchisee -- their real area/region coach info is
+# in DSC.ALIGN_DIM_V1's AREADESC/REGIONDESC instead (confirmed 2026-12;
+# ALIGNMENT_SQL already coalesces this at the SQL level since ALIGN_DIM_V1
+# has both columns -- FIVESTAR_SQL's view doesn't, so it's backfilled here).
+EQUITY_AREA_REGION_SQL = f"""
+SELECT CHAINED_STORE_ID, AREADESC, REGIONDESC
+FROM DSC.ALIGN_DIM_V1
+WHERE CURR_FRAN_OWNER_NM = '{EQUITY_OWNER_RAW}' AND NEXT_STORE_ID = 'N/A'
+"""
+
+
+def load_equity_area_region_map():
+    """Pull {CHAINED_STORE_ID: (area, region)} for Equity stores only, from
+    DSC.ALIGN_DIM_V1's AREADESC/REGIONDESC. Returns {} if Snowflake isn't
+    reachable -- callers then just leave FIVESTAR_SQL's blank AREA/REGION
+    in place for these rows rather than failing the run."""
+    df = _snowflake_query_df(EQUITY_AREA_REGION_SQL, None, "Equity area/region (DSC.ALIGN_DIM_V1)")
+    if df is None:
+        return {}
+    out = {}
+    for _, r in df.iterrows():
+        area = r.get("AREADESC")
+        region = r.get("REGIONDESC")
+        out[r["CHAINED_STORE_ID"]] = (
+            area if pd.notna(area) and area != "N/A" else None,
+            region if pd.notna(region) and region != "N/A" else None,
+        )
+    return out
 
 
 def enrich_with_snowflake(df):

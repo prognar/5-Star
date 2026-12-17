@@ -394,8 +394,13 @@ Regenerating locally and verifying output is always fine without asking; publish
 Every narrative paragraph (National Insight, per-FOP/per-zone summaries, Leadership Brief
 recognition copy) is generated via the Claude API (`anthropic` Python SDK, `call_claude()` in
 `generate_reports.py`), model `claude-sonnet-5-5` by default (`ANTHROPIC_MODEL` env var to
-override). Credentials: a shared (non-personal) `ant auth login` profile on the machine running
-the generator — not a personal `ANTHROPIC_API_KEY`. `.env` may still set `ANTHROPIC_WORKSPACE_ID`
+override). **Summaries are opt-in:** the API is called only when the run passes `--summaries`
+(`snow.ps1 generate_reports.py --summaries`), which also forces fresh summaries instead of the
+cache. Without the flag no Claude client is built at all, so ordinary development runs never make
+billed calls — they reuse `_summaries.json`, or the deterministic fallbacks if there is no cache.
+Credentials: an Anthropic API key stored DPAPI-encrypted at `%LOCALAPPDATA%\anthropic\api_key.txt`
+by `snowflake\store_anthropic_key.ps1` (`-FromFile <path>` or paste at the prompt); `snow.ps1`
+decrypts it into `ANTHROPIC_API_KEY` only for `--summaries` runs. `.env` may still set `ANTHROPIC_WORKSPACE_ID`
 if the shared credential is an org credential not scoped to one workspace (read only from `.env`
 itself, never an ambient shell var, so it can't leak onto unrelated requests). If the API is
 unavailable or auth fails, `call_claude()` sets `_LLM_UNAVAILABLE` on

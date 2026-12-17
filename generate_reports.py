@@ -349,19 +349,26 @@ DISPATCH_PHRASING_RULE = (
 )
 SUMMARIES_CACHE = BASE_DIR / "_summaries.json"
 
-try:
-    import anthropic as _anthropic
-    # Org API keys that aren't scoped to a single workspace require the
-    # workspace ID on every request (400 invalid_request_error otherwise).
-    # Read this only from .env itself, never an ambient shell/session
-    # variable — an unrelated ANTHROPIC_WORKSPACE_ID from the calling
-    # environment would otherwise get silently attached to every request.
-    _workspace_id = _ENV_FILE_VARS.get("ANTHROPIC_WORKSPACE_ID", "")
-    _client_kwargs = {"default_headers": {"anthropic-workspace-id": _workspace_id}} if _workspace_id else {}
-    _claude_client = _anthropic.Anthropic(**_client_kwargs)
-except ImportError:
-    _anthropic = None
-    _claude_client = None
+# LLM summaries are opt-in: the Claude API is called only when the run passes
+# --summaries. Without it no client is built, so an ambient ANTHROPIC_API_KEY
+# or `ant auth login` profile can't trigger billed calls during development.
+SUMMARIES_REQUESTED = "--summaries" in sys.argv
+
+_anthropic = None
+_claude_client = None
+if SUMMARIES_REQUESTED:
+    try:
+        import anthropic as _anthropic
+        # Org API keys that aren't scoped to a single workspace require the
+        # workspace ID on every request (400 invalid_request_error otherwise).
+        # Read this only from .env itself, never an ambient shell/session
+        # variable — an unrelated ANTHROPIC_WORKSPACE_ID from the calling
+        # environment would otherwise get silently attached to every request.
+        _workspace_id = _ENV_FILE_VARS.get("ANTHROPIC_WORKSPACE_ID", "")
+        _client_kwargs = {"default_headers": {"anthropic-workspace-id": _workspace_id}} if _workspace_id else {}
+        _claude_client = _anthropic.Anthropic(**_client_kwargs)
+    except ImportError:
+        _anthropic = None
 
 # Snowflake config (optional — set env vars to enable)
 SNOWFLAKE_ACCOUNT = os.environ.get("SNOWFLAKE_ACCOUNT", "")
@@ -3689,7 +3696,8 @@ def call_claude(prompt_parts, system_prompt=None, max_tokens=4000, allow_plain_t
     global _LLM_UNAVAILABLE
 
     if not _llm_available():
-        print("  WARNING: Claude API not configured (set ANTHROPIC_API_KEY or run `ant auth login`), skipping LLM summaries")
+        if SUMMARIES_REQUESTED:
+            print("  WARNING: Claude API credentials not available (run snowflake\\store_anthropic_key.ps1), skipping LLM summaries")
         return None
 
     full_prompt = "\n".join(prompt_parts)
@@ -5711,8 +5719,10 @@ MONTH_NAMES = {1:"Jan",2:"Feb",3:"Mar",4:"Apr",5:"May",6:"Jun",7:"Jul",8:"Aug",9
 def main(no_cache=False, run_date=None):
     print("=" * 60)
     print("5-Star Report Generator")
-    if no_cache:
-        print("  (--no-cache: forcing fresh LLM summaries)")
+    if SUMMARIES_REQUESTED:
+        print("  (--summaries: generating fresh LLM summaries via the Claude API)")
+    else:
+        print("  (LLM summaries off: reusing cached summaries; pass --summaries to regenerate)")
     if run_date:
         print(f"  (--run-date {run_date}: simulating Leadership Brief run)")
     print("=" * 60)
@@ -6024,4 +6034,4 @@ if __name__ == "__main__":
                 _run_date = pd.Timestamp(_argv[_i + 1]).normalize()
             except Exception:
                 _run_date = _argv[_i + 1]
-    main(no_cache="--no-cache" in _argv, run_date=_run_date)
+    main(no_cache=SUMMARIES_REQUESTED, run_date=_run_date)
